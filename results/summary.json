@@ -1,0 +1,47 @@
+{
+  "reference": {
+    "optimal_steps": 8,
+    "optimal_return": 3.0,
+    "random_success_rate": 0.22,
+    "random_return_mean": -117.986,
+    "random_steps_mean": 46.438
+  },
+  "summary": [
+    {
+      "episodes": 500,
+      "eval_success_rate": 1.0,
+      "eval_steps_mean": 8.0,
+      "eval_steps_std": 0.0,
+      "eval_return_mean": 3.0,
+      "optimal_runs": 5,
+      "n_runs": 5,
+      "train_reward_last100": 1.9460000000000002,
+      "converged_at_mean": 32.0,
+      "train_time_s": 0.040239591800491324
+    },
+    {
+      "episodes": 1000,
+      "eval_success_rate": 1.0,
+      "eval_steps_mean": 8.0,
+      "eval_steps_std": 0.0,
+      "eval_return_mean": 3.0,
+      "optimal_runs": 5,
+      "n_runs": 5,
+      "train_reward_last100": 2.0279999999999996,
+      "converged_at_mean": 35.0,
+      "train_time_s": 0.0790825834061252
+    },
+    {
+      "episodes": 2000,
+      "eval_success_rate": 1.0,
+      "eval_steps_mean": 8.0,
+      "eval_steps_std": 0.0,
+      "eval_return_mean": 3.0,
+      "optimal_runs": 5,
+      "n_runs": 5,
+      "train_reward_last100": 2.064,
+      "converged_at_mean": 39.0,
+      "train_time_s": 0.15689933340181597
+    }
+  ]
+}

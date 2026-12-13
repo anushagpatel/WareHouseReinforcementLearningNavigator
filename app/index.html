@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warehouse Robot Navigator</title>
+<meta name="claude:search" content="An interactive reinforcement learning lab where a warehouse robot learns, by Q-learning, to drive from its dock to a picking station around shelves on a grid. You edit the floor layout, set the learning rate, discount and wheel slip, train for 500, 1,000 or 2,000 episodes, watch the reward and steps-to-goal charts update live, then watch the robot drive its learned route. A comparison runs all three budgets over five seeds. It looks like a concrete warehouse floor plan with an orange robot, like a Gymnasium grid world or FrozenLake simulator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#efeee9,#16191c);--panel:light-dark(#ffffff,#202529);--ink:light-dark(#1d2226,#eceae4);--muted:light-dark(#5d656b,#a3abb0);
+--line:light-dark(#d9d7cf,#343b41);--floor:light-dark(#f7f6f2,#262c31);--shelf:light-dark(#2f3e46,#5b6f7a);--robot:#ff6b1a;--goal:light-dark(#0f8f78,#22b597);
+--heat:light-dark(#2d6fb8,#4b95e3);--s1:light-dark(#257de0,#338ced);--s2:light-dark(#f47230,#e76624);--s3:light-dark(#00b894,#00a888)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.05;margin:0}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--robot);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{padding-block:28px 14px}
+header h1{font-size:clamp(34px,5vw,52px)}
+header p{margin:6px 0 0;color:var(--muted);max-width:70ch}
+header b{color:var(--ink);font-weight:600}
+</style>
+<header class="wrap">
+  <h1>Warehouse Robot Navigator</h1>
+  <p>A Q-learning agent teaches a warehouse robot to drive from its dock to the picking station without hitting shelves, learning only from rewards. Edit the floor, train it and watch it drive. Built by <b>Anusha Gollarahalli Patel</b>.</p>
+</header>
+
+<style>
+.lab{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:900px){.lab{grid-template-columns:minmax(0,1fr)}}
+.floorbox{background:var(--panel);border-radius:14px;padding:16px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;font-size:14px;color:var(--muted)}
+.seg{display:inline-flex;background:var(--floor);border-radius:10px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{border:0;background:none;padding:8px 12px;border-radius:8px;min-height:40px;font-size:14px;font-weight:500}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--panel)}
+.gridwrap{position:relative;aspect-ratio:1;width:100%;max-width:560px;margin:0 auto}
+#grid{display:grid;gap:4px;width:100%;height:100%}
+.cell{position:relative;border:0;border-radius:8px;background:var(--floor);display:grid;place-items:center;padding:0;font-size:clamp(14px,3vw,24px);color:var(--muted);transition:background .25s}
+.cell.shelf{background:var(--shelf);color:#fff;background-image:repeating-linear-gradient(0deg,transparent 0 22%,rgba(255,255,255,.18) 22% 26%)}
+.cell.goal{background:var(--goal);color:#fff}
+.cell.trail::after{content:"";position:absolute;width:22%;height:22%;border-radius:50%;background:var(--robot);opacity:.55}
+.cell .tag{font-family:"Barlow Condensed";font-weight:700;font-size:clamp(11px,1.8vw,15px);letter-spacing:.02em;display:block}
+.cell .q{position:absolute;bottom:3px;right:6px;font-size:11px;opacity:.8}
+.cell .dock{position:absolute;inset:3px auto auto 6px;font-size:10px;font-weight:600}
+#robot{position:absolute;pointer-events:none;display:grid;place-items:center;transition:left .18s ease,top .18s ease}
+#robot i{width:54%;height:54%;top:6%;border-radius:28%;background:var(--robot);box-shadow:0 3px 10px rgba(0,0,0,.25);position:relative}
+#robot i::before,#robot i::after{content:"";position:absolute;top:30%;width:16%;height:16%;border-radius:50%;background:#fff}
+#robot i::before{left:24%}#robot i::after{right:24%}
+#robot.bump i{animation:bump .25s}
+@keyframes bump{50%{transform:scale(.85) rotate(-8deg)}}
+.cap{font-size:13px;color:var(--muted);margin:10px 0 0;text-align:center}
+</style>
+<main class="wrap lab">
+  <section class="floorbox" aria-label="Warehouse floor">
+    <div class="tools">
+      <span>Click a cell to</span>
+      <div class="seg" id="mode">
+        <button data-m="shelf" aria-pressed="true">add/remove shelf</button>
+        <button data-m="dock" aria-pressed="false">move dock</button>
+        <button data-m="goal" aria-pressed="false">move pick station</button>
+      </div>
+      <label>Size <select id="size"><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
+    </div>
+    <div class="gridwrap"><div id="grid"></div><div id="robot"><i></i></div></div>
+    <p class="cap" id="cap"></p>
+  </section>
+
+<style>
+.panel{background:var(--panel);border-radius:14px;padding:18px;display:grid;gap:16px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+@media(max-width:520px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.stat{background:var(--floor);border-radius:10px;padding:10px 12px}
+.stat b{display:block;font:700 clamp(22px,3vw,30px)/1.1 "Barlow Condensed"}
+.stat span{font-size:13px;color:var(--muted)}
+.stat.hl b{color:var(--goal)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.sliders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px}
+@media(max-width:520px){.sliders{grid-template-columns:minmax(0,1fr)}}
+.sl label{display:flex;justify-content:space-between;font-size:14px;color:var(--muted)}
+.sl output{color:var(--ink);font-weight:600}
+input[type=range]{width:100%;accent-color:var(--robot);height:30px}
+.btn{border:0;border-radius:10px;padding:11px 18px;min-height:44px;font-weight:600;background:var(--floor)}
+.btn.pri{background:var(--robot);color:#fff}
+.btn:disabled{opacity:.5;cursor:default}
+.chk{font-size:14px;display:flex;gap:6px;align-items:center;min-height:40px}
+.chk input{width:18px;height:18px;accent-color:var(--robot)}
+#status{font-size:14px;color:var(--muted);margin:0;min-height:1.5em}
+.k{font-size:13px;color:var(--muted);margin:0 0 6px}
+</style>
+  <section class="panel" aria-label="Training controls">
+    <div class="stats">
+      <div class="stat"><b id="sEp">0</b><span>episodes trained</span></div>
+      <div class="stat"><b id="sEps">1.00</b><span>exploration ε</span></div>
+      <div class="stat"><b id="sAvg">–</b><span>avg reward, last 100</span></div>
+      <div class="stat" id="sRouteBox"><b id="sRoute">–</b><span id="sRouteL">learned route vs shortest</span></div>
+    </div>
+    <div>
+      <p class="k">Training episodes</p>
+      <div class="seg" id="budget">
+        <button data-n="500" aria-pressed="false">500</button>
+        <button data-n="1000" aria-pressed="false">1,000</button>
+        <button data-n="2000" aria-pressed="true">2,000</button>
+      </div>
+    </div>
+    <div class="sliders">
+      <div class="sl"><label for="alpha">Learning rate α <output id="oAlpha"></output></label><input id="alpha" type="range" min="0.01" max="1" step="0.01" value="0.1"></div>
+      <div class="sl"><label for="gamma">Discount γ <output id="oGamma"></output></label><input id="gamma" type="range" min="0.5" max="0.99" step="0.01" value="0.95"></div>
+      <div class="sl"><label for="slip">Wheel slip <output id="oSlip"></output></label><input id="slip" type="range" min="0" max="0.4" step="0.05" value="0"></div>
+      <div class="sl"><label for="speed">Animation speed <output id="oSpeed"></output></label><input id="speed" type="range" min="1" max="5" step="1" value="3"></div>
+    </div>
+    <div class="row">
+      <button class="btn pri" id="train">Train robot</button>
+      <button class="btn" id="run">Drive learned route</button>
+      <button class="btn" id="reset">Forget learning</button>
+    </div>
+    <div class="row">
+      <label class="chk"><input type="checkbox" id="showArrows" checked> Show policy arrows</label>
+      <label class="chk"><input type="checkbox" id="showValues"> Show state values</label>
+    </div>
+    <p id="status" role="status"></p>
+  </section>
+</main>
+
+<style>
+.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:20px}
+@media(max-width:900px){.charts{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border-radius:14px;padding:16px 16px 10px}
+.card h3{font-size:22px;margin-bottom:2px}
+.card p{margin:0 0 8px;font-size:14px;color:var(--muted)}
+.chart{position:relative;height:250px}
+.chart canvas{width:100%;height:100%;display:block}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--panel);font-size:12px;padding:6px 8px;border-radius:6px;white-space:nowrap;display:none;z-index:2}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted);margin:6px 0 4px}
+.legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+</style>
+<section class="wrap charts" aria-label="Training charts">
+  <div class="card"><h3>Reward per episode</h3><p>Total reward in each episode (faint) and its 100-episode moving average. Dashed line: best possible.</p>
+    <div class="legend" id="lgA"></div><div class="chart"><canvas id="cA"></canvas><div class="tip"></div></div></div>
+  <div class="card"><h3>Steps to reach the goal</h3><p>Greedy route tested every 5 episodes, with no exploration. Failures count as 50. Dashed line: shortest path.</p>
+    <div class="chart"><canvas id="cB"></canvas><div class="tip"></div></div></div>
+</section>
+
+<style>
+.cmp{margin-top:36px;padding:28px 0;background:var(--panel)}
+.cmp h2{font-size:clamp(28px,4vw,40px)}
+.cmp .lead{color:var(--muted);max-width:70ch;margin:6px 0 16px}
+#finding{font-size:18px;font-weight:500;max-width:80ch;margin:14px 0 0}
+#finding b{color:var(--goal)}
+.cmpcharts .card{background:var(--bg)}
+table{width:100%;border-collapse:collapse;margin-top:18px;font-size:15px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--muted);font-size:13px}
+td i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.scroll{overflow-x:auto}
+</style>
+<section class="cmp" aria-label="Compare training budgets">
+  <div class="wrap">
+    <h2>500 vs 1,000 vs 2,000 episodes</h2>
+    <p class="lead">Trains three fresh agents per budget on the current floor, five random seeds each, then evaluates each one for 100 episodes. ε falls from 1.0 to 0.05 over the first half of every run, so the budgets compare fairly.</p>
+    <button class="btn pri" id="compare">Run comparison (15 agents)</button>
+    <p id="finding"></p>
+    <div class="charts cmpcharts" id="cmpCharts" hidden>
+      <div class="card"><h3>Moving-average reward (100 episodes)</h3><p>Mean of 5 seeds per budget.</p>
+        <div class="legend" id="lgC"></div><div class="chart"><canvas id="cC"></canvas><div class="tip"></div></div></div>
+      <div class="card"><h3>Steps to goal during training</h3><p>Greedy route tested every 5 episodes, first 300 episodes, mean of 5 seeds.</p>
+        <div class="legend" id="lgD"></div><div class="chart"><canvas id="cD"></canvas><div class="tip"></div></div></div>
+    </div>
+    <div class="scroll"><table id="cmpTable" hidden>
+      <thead><tr><th>Episodes</th><th>Eval success</th><th>Eval steps to goal</th><th>Eval return</th><th>Optimal runs</th><th>Route optimal from episode</th><th>Train time</th></tr></thead>
+      <tbody></tbody></table></div>
+  </div>
+</section>
+
+<style>
+.how{padding-block:36px 48px}
+.how h2{font-size:clamp(28px,4vw,40px);margin-bottom:14px}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+@media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}}
+.cols h3{font-size:22px;margin-bottom:6px}
+.cols p,.cols li{font-size:15px}
+.cols ul{padding-left:18px;margin:0}
+.rw{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:15px}
+.rw b{font-family:"Barlow Condensed";font-size:20px;text-align:right}
+.eq{font-family:"Barlow Condensed";font-size:19px;background:var(--panel);padding:10px 12px;border-radius:8px;overflow-wrap:anywhere}
+footer{color:var(--muted);font-size:14px;padding-bottom:30px}
+</style>
+<section class="wrap how" aria-label="How it works">
+  <h2>How it works</h2>
+  <div class="cols">
+    <div>
+      <h3>The environment</h3>
+      <ul>
+        <li>Grid floor, 5 × 5 by default: dock at (0, 0), pick station at (4, 4), three shelves.</li>
+        <li>State: the robot's cell. Actions: Up, Down, Left, Right.</li>
+        <li>Hitting a shelf or the wall leaves the robot where it was.</li>
+        <li>An episode ends at the pick station or after 50 steps.</li>
+        <li>Wheel slip (optional): with that probability, a move drifts sideways.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Rewards</h3>
+      <div class="rw"><b>+10</b><span>reach the pick station</span><b>−1</b><span>each valid move (saves battery and time)</span><b>−5</b><span>hit a shelf</span><b>−5</b><span>drive into the outer wall</span></div>
+      <p>Best possible on the default floor: 7 moves × (−1) + 10 = <b>+3</b>, an 8-move route. A breadth-first search finds the true shortest route, so the learned one can be checked against it.</p>
+    </div>
+    <div>
+      <h3>The agent</h3>
+      <p class="eq">Q(s,a) ← Q(s,a) + α [ r + γ · max Q(s′,a′) − Q(s,a) ]</p>
+      <p>Tabular Q-learning with ε-greedy exploration. Each move nudges the agent's estimate of "how good is this move here" toward the reward it got plus the best value of where it landed. This page runs the same rules as the project's Python <code>gymnasium.Env</code> (<code>WarehouseGrid-v0</code>), in the browser.</p>
+    </div>
+  </div>
+</section>
+<footer class="wrap">Anusha Gollarahalli Patel · Reinforcement learning project · Gymnasium + Q-learning</footer>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const ACT = [[-1,0],[1,0],[0,-1],[0,1]], ARROW = ["↑","↓","←","→"];
+const MAX_STEPS = 50, EVAL_EVERY = 5;
+const probe = document.createElement("i"); probe.style.display = "none"; document.body.appendChild(probe);
+const css = v => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; };
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+
+// ---------------- world ----------------
+const W = {N:5, start:[0,0], goal:[4,4], shelves:new Set(["1,1","2,3","3,1"])};
+const key = (r,c) => r+","+c;
+const isShelf = (r,c) => W.shelves.has(key(r,c));
+
+function envStep(pos, a, slip, rng){
+  if (slip > 0 && rng() < slip) a = a < 2 ? (rng() < .5 ? 2 : 3) : (rng() < .5 ? 0 : 1);
+  const r = pos[0] + ACT[a][0], c = pos[1] + ACT[a][1];
+  if (r < 0 || c < 0 || r >= W.N || c >= W.N) return {pos, rew:-5, ev:"wall", done:false};
+  if (isShelf(r,c)) return {pos, rew:-5, ev:"obstacle", done:false};
+  const done = r === W.goal[0] && c === W.goal[1];
+  return {pos:[r,c], rew: done ? 10 : -1, ev: done ? "goal" : "move", done};
+}
+
+function bfs(){
+  const seen = new Map([[key(...W.start),0]]), q = [W.start];
+  while (q.length){
+    const p = q.shift(), d = seen.get(key(...p));
+    if (p[0] === W.goal[0] && p[1] === W.goal[1]) return d;
+    for (const [dr,dc] of ACT){
+      const r = p[0]+dr, c = p[1]+dc;
+      if (r<0||c<0||r>=W.N||c>=W.N||isShelf(r,c)||seen.has(key(r,c))) continue;
+      seen.set(key(r,c), d+1); q.push([r,c]);
+    }
+  }
+  return null;
+}
+
+// ---------------- agent ----------------
+function makeAgent(opts){
+  const n = W.N*W.N;
+  return {Q:new Float64Array(n*4), alpha:opts.alpha, gamma:opts.gamma, slip:opts.slip,
+    eps:1, epsMin:.05, decay:(1-.05)/Math.max(1, opts.episodes*.5), rng:mulberry32(opts.seed),
+    episodes:opts.episodes, ep:0, rewards:[], steps:[], evalPts:[], evalSteps:[]};
+}
+const sIdx = p => p[0]*W.N + p[1];
+function greedy(A, s){
+  let best = -Infinity, cand = [];
+  for (let a=0;a<4;a++){ const v = A.Q[s*4+a]; if (v > best + 1e-12){best=v;cand=[a]} else if (Math.abs(v-best) <= 1e-12) cand.push(a); }
+  return cand.length === 1 ? cand[0] : cand[Math.floor(A.rng()*cand.length)];
+}
+const maxQ = (A,s) => Math.max(A.Q[s*4],A.Q[s*4+1],A.Q[s*4+2],A.Q[s*4+3]);
+function episode(A, eps, learn){
+  let pos = W.start, total = 0, t = 0, done = false; const path = [pos], events = [];
+  while (t < MAX_STEPS && !done){
+    const s = sIdx(pos), a = A.rng() < eps ? Math.floor(A.rng()*4) : greedy(A, s);
+    const res = envStep(pos, a, A.slip, A.rng);
+    if (learn){ const s2 = sIdx(res.pos); const target = res.rew + (res.done ? 0 : A.gamma*maxQ(A,s2)); A.Q[s*4+a] += A.alpha*(target - A.Q[s*4+a]); }
+    total += res.rew; pos = res.pos; done = res.done; t++; path.push(pos); events.push(res.ev);
+  }
+  return {total, steps:t, ok:done, path, events};
+}
+function trainSome(A, k){
+  for (let i=0; i<k && A.ep < A.episodes; i++){
+    const e = episode(A, A.eps, true);
+    A.rewards.push(e.total); A.steps.push(e.steps); A.ep++;
+    A.eps = Math.max(A.epsMin, A.eps - A.decay);
+    if (A.ep % EVAL_EVERY === 0){ A.evalPts.push(A.ep); A.evalSteps.push(episode(A, 0, false).steps); }
+  }
+}
+function evaluate(A, n=100){
+  let ok=0, steps=0, ret=0;
+  for (let i=0;i<n;i++){ const e = episode(A,0,false); ok += e.ok; steps += e.steps; ret += e.total; }
+  return {success: ok/n, steps: steps/n, ret: ret/n};
+}
+function movingAvg(x, w=100){ const out = new Array(x.length); let s = 0; for (let i=0;i<x.length;i++){ s += x[i]; if (i>=w) s -= x[i-w]; out[i] = s/Math.min(i+1,w);} return out; }
+
+// ---------------- UI state ----------------
+let agent = null, running = false, mode = "shelf", budget = 2000;
+const grid = $("#grid"), robot = $("#robot");
+
+function setSeg(sel, attr, val){ document.querySelectorAll(sel+" button").forEach(b => b.setAttribute("aria-pressed", b.dataset[attr] == val)); }
+
+function renderGrid(trail){
+  const N = W.N; grid.style.gridTemplateColumns = grid.style.gridTemplateRows = `repeat(${N},minmax(0,1fr))`;
+  const showA = $("#showArrows").checked, showV = $("#showValues").checked;
+  let vmin = Infinity, vmax = -Infinity; const V = [];
+  if (agent && agent.ep) for (let s=0;s<N*N;s++){ const v = maxQ(agent,s); V[s]=v; const r=Math.floor(s/N), c=s%N; if (!isShelf(r,c) && !(r===W.goal[0]&&c===W.goal[1])){ vmin=Math.min(vmin,v); vmax=Math.max(vmax,v);} }
+  const tr = new Set((trail||[]).map(p => key(...p)));
+  let html = "";
+  for (let r=0;r<N;r++) for (let c=0;c<N;c++){
+    const s = r*N+c, isG = r===W.goal[0]&&c===W.goal[1], isD = r===W.start[0]&&c===W.start[1], sh = isShelf(r,c);
+    let cls = "cell" + (sh?" shelf":"") + (isG?" goal":"") + (tr.has(key(r,c))&&!isG?" trail":"");
+    let style = "", inner = "", label = `Row ${r}, column ${c}`;
+    if (sh){ inner = `<span class="tag">SHELF</span>`; label += ", shelf"; }
+    else if (isG){ inner = `<span class="tag">PICK</span>`; label += ", pick station"; }
+    else {
+      if (agent && agent.ep && vmax > vmin){
+        const f = (V[s]-vmin)/(vmax-vmin);
+        style = `background:color-mix(in oklab,var(--heat) ${Math.round(f*70)}%,var(--floor));` + (f>.55?"color:#fff;":"");
+        if (showA) inner = ARROW[greedy({Q:agent.Q, rng:()=>0}, s)];
+        if (showV) inner += `<span class="q">${V[s].toFixed(1)}</span>`;
+      }
+      if (isD){ inner += `<span class="dock">DOCK</span>`; label += ", dock"; }
+    }
+    html += `<button class="${cls}" style="${style}" data-r="${r}" data-c="${c}" aria-label="${label}">${inner}</button>`;
+  }
+  grid.innerHTML = html;
+  const L = bfs();
+  $("#cap").textContent = L === null ? "No route exists: the pick station is walled off. Remove a shelf." :
+    `Shortest possible route: ${L} moves (best return ${(L-1)*-1+10 >= 0 ? "+" : ""}${(L-1)*-1+10}). Shelves: ${W.shelves.size}.`;
+}
+
+function placeRobot(p){
+  const N = W.N, g = 4; // gap px
+  robot.style.width = `calc((100% - ${g*(N-1)}px)/${N})`; robot.style.height = robot.style.width;
+  robot.style.aspectRatio = "1";
+  robot.style.left = `calc(${p[1]} * ((100% - ${g*(N-1)}px)/${N} + ${g}px))`;
+  robot.style.top = `calc(${p[0]} * ((100% - ${g*(N-1)}px)/${N} + ${g}px))`;
+}
+
+function updateStats(){
+  $("#sEp").textContent = agent ? agent.ep.toLocaleString() : "0";
+  $("#sEps").textContent = agent ? agent.eps.toFixed(2) : "1.00";
+  const R = agent ? agent.rewards : [];
+  $("#sAvg").textContent = R.length ? (R.slice(-100).reduce((a,b)=>a+b,0)/Math.min(100,R.length)).toFixed(1) : "–";
+  const L = bfs(), box = $("#sRouteBox");
+  if (agent && agent.ep && L !== null){
+    const g = episode({...agent, rng: mulberry32(7), slip:0}, 0, false);
+    $("#sRoute").textContent = g.ok ? `${g.steps} / ${L}` : `fails / ${L}`;
+    $("#sRouteL").textContent = g.ok && g.steps === L ? "route is optimal" : "learned route vs shortest";
+    box.classList.toggle("hl", g.ok && g.steps === L);
+  } else { $("#sRoute").textContent = L === null ? "none" : `– / ${L}`; box.classList.remove("hl"); $("#sRouteL").textContent = "learned route vs shortest"; }
+}
+
+// ---------------- charts ----------------
+function chart(canvas, series, o){
+  const box = canvas.parentElement, tip = box.querySelector(".tip");
+  canvas._draw = () => {
+    const dpr = devicePixelRatio || 1, w = box.clientWidth, h = box.clientHeight;
+    canvas.width = w*dpr; canvas.height = h*dpr; const ctx = canvas.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,w,h);
+    const pad = {l:44,r:12,t:8,b:28}, pw = w-pad.l-pad.r, ph = h-pad.t-pad.b;
+    let xmax = o.xmax || 1, ymin = o.ymin ?? Infinity, ymax = o.ymax ?? -Infinity;
+    for (const s of series) for (let i=0;i<s.y.length;i++){ const x = s.x ? s.x[i] : i+1; if (o.xmax && x > o.xmax) continue; if (o.ymin==null) ymin=Math.min(ymin,s.y[i]); if (o.ymax==null) ymax=Math.max(ymax,s.y[i]); if(!o.xmax) xmax=Math.max(xmax,x); }
+    if (o.ref != null){ ymin = Math.min(ymin,o.ref); ymax = Math.max(ymax,o.ref); }
+    if (!isFinite(ymin)){ ymin = 0; ymax = 1; } if (ymax === ymin) ymax = ymin + 1;
+    const span = ymax-ymin; if (o.ymin==null) ymin -= span*.05; if (o.ymax==null) ymax += span*.05;
+    const X = x => pad.l + (x/xmax)*pw, Y = y => pad.t + (1-(y-ymin)/(ymax-ymin))*ph;
+    const muted = css("--muted"), line = css("--line"), ink = css("--ink");
+    ctx.font = "12px Barlow, sans-serif"; ctx.fillStyle = muted; ctx.strokeStyle = line; ctx.lineWidth = 1;
+    const ticks = niceTicks(ymin, ymax, 5);
+    for (const t of ticks){ const y = Y(t); ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(w-pad.r,y); ctx.stroke(); ctx.textAlign="right"; ctx.textBaseline="middle"; ctx.fillText(fmt(t), pad.l-6, y); }
+    for (const t of niceTicks(0, xmax, 5)){ if (t>xmax) continue; ctx.textAlign="center"; ctx.textBaseline="top"; ctx.fillText(t.toLocaleString(), X(t), h-pad.b+8); }
+    if (o.ref != null){ ctx.setLineDash([5,4]); ctx.strokeStyle = ink; ctx.beginPath(); ctx.moveTo(pad.l,Y(o.ref)); ctx.lineTo(w-pad.r,Y(o.ref)); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = muted; ctx.textAlign="right"; ctx.textBaseline="bottom"; ctx.fillText(o.refLabel, w-pad.r-2, Y(o.ref)-3); }
+    for (const s of series){
+      if (!s.y.length) continue;
+      ctx.strokeStyle = s.color; ctx.globalAlpha = s.alpha ?? 1; ctx.lineWidth = s.width ?? 2; ctx.lineJoin = "round"; ctx.beginPath();
+      let started = false;
+      for (let i=0;i<s.y.length;i++){ const x = s.x ? s.x[i] : i+1; if (x > xmax) break; const px = X(x), py = Y(s.y[i]); started ? ctx.lineTo(px,py) : (ctx.moveTo(px,py), started=true); }
+      ctx.stroke(); ctx.globalAlpha = 1;
+    }
+    canvas._geo = {X, xmax, pad, pw, series};
+  };
+  canvas.onpointermove = e => {
+    const g = canvas._geo; if (!g) return;
+    const rect = canvas.getBoundingClientRect(), mx = e.clientX - rect.left;
+    const x = Math.max(0, Math.min(g.xmax, (mx - g.pad.l)/g.pw * g.xmax));
+    const rows = [];
+    for (const s of g.series){ if (!s.y.length || s.hideTip) continue;
+      let idx = 0;
+      if (s.x){ let best = Infinity; for (let i=0;i<s.x.length;i++){ const d = Math.abs(s.x[i]-x); if (d<best){best=d;idx=i} } }
+      else idx = Math.min(s.y.length-1, Math.max(0, Math.round(x)-1));
+      if (s.x && s.x[idx] > g.xmax) continue;
+      rows.push(`${s.name}: <b>${fmt(s.y[idx])}</b>`);
+    }
+    if (!rows.length){ tip.style.display="none"; return; }
+    tip.innerHTML = `Episode ${Math.round(x).toLocaleString()}<br>` + rows.join("<br>");
+    tip.style.display = "block";
+    const tw = tip.offsetWidth; tip.style.left = Math.min(mx + 12, rect.width - tw - 4) + "px"; tip.style.top = "8px";
+  };
+  canvas.onpointerleave = () => tip.style.display = "none";
+  canvas._draw();
+}
+function niceTicks(a, b, n){ const span = b-a, step0 = span/n, mag = 10**Math.floor(Math.log10(step0)), f = step0/mag; const step = (f<1.5?1:f<3?2:f<7?5:10)*mag; const out=[]; for (let t=Math.ceil(a/step)*step; t<=b+1e-9; t+=step) out.push(+t.toFixed(10)); return out; }
+const fmt = v => Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : (+v.toFixed(1)).toString();
+function legend(el, items){ el.innerHTML = items.map(i => `<span><i style="background:${i.color}"></i>${i.name}</span>`).join(""); }
+
+function drawTrainingCharts(){
+  const L = bfs(), A = agent || {rewards:[], evalPts:[], evalSteps:[], episodes:budget};
+  const s1 = css("--s1"), ink = css("--ink");
+  chart($("#cA"), [
+    {name:"Episode reward", y:A.rewards, color:s1, alpha:.28, width:1},
+    {name:"100-ep average", y:movingAvg(A.rewards), color:ink, width:2},
+  ], {xmax:A.episodes, ref: L===null?null:(L-1)*-1+10, refLabel:"best possible"});
+  legend($("#lgA"), [{name:"Episode reward", color:s1},{name:"100-episode moving average", color:ink}]);
+  chart($("#cB"), [{name:"Steps to goal", x:A.evalPts, y:A.evalSteps, color:s1, width:2}],
+    {xmax:A.episodes, ymin:0, ymax:MAX_STEPS+2, ref:L, refLabel:"shortest path"});
+}
+
+// ---------------- actions ----------------
+function opts(seed=1){ return {alpha:+$("#alpha").value, gamma:+$("#gamma").value, slip:+$("#slip").value, episodes:budget, seed}; }
+function setBusy(b){ running = b; ["#train","#run","#reset","#compare"].forEach(s => $(s).disabled = b); }
+
+function train(){
+  if (running) return;
+  if (bfs() === null){ $("#status").textContent = "The pick station can't be reached. Remove a shelf first."; return; }
+  agent = makeAgent(opts(Date.now() % 100000)); setBusy(true); placeRobot(W.start);
+  const speed = +$("#speed").value, frames = [400, 200, 110, 50, 15][speed-1];
+  const per = Math.max(1, Math.ceil(budget / frames)), t0 = performance.now();
+  $("#status").textContent = "Training…";
+  const tick = () => {
+    trainSome(agent, per);
+    renderGrid(); updateStats(); drawTrainingCharts();
+    if (agent.ep < agent.episodes) return requestAnimationFrame(tick);
+    setBusy(false);
+    const ev = evaluate(agent), L = bfs();
+    $("#status").textContent = `Done: ${agent.episodes.toLocaleString()} episodes. Evaluation over 100 runs: ${Math.round(ev.success*100)}% success, ${ev.steps.toFixed(1)} steps on average (shortest ${L}), return ${ev.ret.toFixed(1)}. Press "Drive learned route" to watch it.`;
+  };
+  requestAnimationFrame(tick);
+}
+
+function drive(){
+  if (running) return;
+  if (!agent || !agent.ep){ $("#status").textContent = "Train the robot first."; return; }
+  setBusy(true);
+  const e = episode({...agent, rng: mulberry32(Date.now() % 1e6)}, 0, false);
+  const delay = [420, 300, 200, 120, 60][+$("#speed").value - 1];
+  let i = 0; renderGrid([]); placeRobot(e.path[0]);
+  const step = () => {
+    i++;
+    if (i >= e.path.length){ setBusy(false);
+      $("#status").textContent = e.ok ? `Reached the pick station in ${e.steps} moves (return ${e.total >= 0 ? "+" : ""}${e.total}).` : `Did not reach the pick station within ${MAX_STEPS} steps. Try training longer.`;
+      return; }
+    placeRobot(e.path[i]); renderGrid(e.path.slice(0, i+1));
+    if (e.events[i-1] !== "move" && e.events[i-1] !== "goal"){ robot.classList.remove("bump"); void robot.offsetWidth; robot.classList.add("bump"); }
+    setTimeout(step, delay);
+  };
+  setTimeout(step, delay);
+}
+
+function compare(){
+  if (running) return;
+  if (bfs() === null){ $("#finding").textContent = "The pick station can't be reached. Remove a shelf first."; return; }
+  setBusy(true); $("#finding").textContent = "Training 15 agents…";
+  setTimeout(() => {
+    const L = bfs(), budgets = [500,1000,2000], seeds = [0,1,2,3,4], res = {};
+    for (const n of budgets){
+      const runs = [];
+      for (const s of seeds){
+        const A = makeAgent({...opts(s+1), episodes:n}), t0 = performance.now();
+        trainSome(A, n); const ms = performance.now()-t0;
+        const ev = evaluate(A);
+        let conv = null; for (let i=0;i<A.evalSteps.length;i++){ if (A.evalSteps.slice(i).every(v => v === L)){ conv = A.evalPts[i]; break; } }
+        runs.push({A, ev, ms, conv});
+      }
+      res[n] = runs;
+    }
+    const meanArr = arrs => arrs[0].map((_,i) => arrs.reduce((a,r)=>a+r[i],0)/arrs.length);
+    const col = {500:css("--s1"), 1000:css("--s2"), 2000:css("--s3")};
+    $("#cmpCharts").hidden = false; $("#cmpTable").hidden = false;
+    chart($("#cC"), budgets.map(n => ({name:`${n.toLocaleString()} eps`, y:meanArr(res[n].map(r => movingAvg(r.A.rewards))), color:col[n]})),
+      {xmax:2000, ref:(L-1)*-1+10, refLabel:"best possible"});
+    chart($("#cD"), budgets.map(n => ({name:`${n.toLocaleString()} eps`, x:res[n][0].A.evalPts, y:meanArr(res[n].map(r => r.A.evalSteps)), color:col[n]})),
+      {xmax:300, ymin:0, ymax:MAX_STEPS+2, ref:L, refLabel:"shortest path"});
+    const lg = budgets.map(n => ({name:`${n.toLocaleString()} episodes`, color:col[n]})); legend($("#lgC"), lg); legend($("#lgD"), lg);
+    const rows = budgets.map(n => {
+      const R = res[n], m = f => R.reduce((a,r)=>a+f(r),0)/R.length;
+      const opt = R.filter(r => r.ev.success === 1 && Math.abs(r.ev.steps - L) < 1e-9).length;
+      const convs = R.map(r => r.conv).filter(v => v !== null);
+      return {n, succ:m(r=>r.ev.success), steps:m(r=>r.ev.steps), ret:m(r=>r.ev.ret), opt, conv: convs.length ? convs.reduce((a,b)=>a+b,0)/convs.length : null, nconv:convs.length, ms:m(r=>r.ms)};
+    });
+    $("#cmpTable tbody").innerHTML = rows.map(r => `<tr><td><i style="background:${col[r.n]}"></i>${r.n.toLocaleString()}</td><td>${Math.round(r.succ*100)}%</td><td>${r.steps.toFixed(1)} <span style="color:var(--muted)">(shortest ${L})</span></td><td>${r.ret>=0?"+":""}${r.ret.toFixed(1)}</td><td>${r.opt}/5</td><td>${r.conv===null?"not reached":"~"+Math.round(r.conv)+(r.nconv<5?` (${r.nconv}/5 runs)`:"")}</td><td>${r.ms.toFixed(0)} ms</td></tr>`).join("");
+    const allOpt = rows.every(r => r.opt === 5), slip = +$("#slip").value;
+    const first = rows.find(r => r.opt === 5);
+    $("#finding").innerHTML = slip > 0
+      ? `With ${Math.round(slip*100)}% wheel slip, success is ${rows.map(r => Math.round(r.succ*100)+"%").join(" / ")} and the robot needs ${rows.map(r => r.steps.toFixed(1)).join(" / ")} steps on average for 500 / 1,000 / 2,000 episodes. Slip forces extra correcting moves, so routes run longer than the shortest path of ${L}.`
+      : allOpt ? `<b>All 15 agents learned the shortest ${L}-move route.</b> On this floor the route becomes optimal after about ${Math.round(rows[0].conv ?? 0)} episodes, so 500 episodes are already enough. The extra episodes only stretch out exploration, which is why the 2,000-episode curve climbs more slowly.`
+      : first ? `<b>${first.n.toLocaleString()} episodes</b> is the smallest budget where all 5 agents found the shortest ${L}-move route. Smaller budgets leave some agents on longer routes.`
+      : `No budget made every agent optimal on this floor. Try a higher learning rate or a simpler layout.`;
+    setBusy(false);
+  }, 30);
+}
+
+// ---------------- events ----------------
+grid.addEventListener("click", e => {
+  const b = e.target.closest(".cell"); if (!b || running) return;
+  const r = +b.dataset.r, c = +b.dataset.c, k = key(r,c), isG = r===W.goal[0]&&c===W.goal[1], isD = r===W.start[0]&&c===W.start[1];
+  if (mode === "shelf"){ if (isG || isD) return; W.shelves.has(k) ? W.shelves.delete(k) : W.shelves.add(k); }
+  else if (mode === "dock"){ if (isG || isShelf(r,c)) return; W.start = [r,c]; }
+  else { if (isD || isShelf(r,c)) return; W.goal = [r,c]; }
+  agent = null; placeRobot(W.start); renderGrid(); updateStats(); drawTrainingCharts();
+  $("#status").textContent = "Floor changed. Train the robot on the new layout.";
+});
+$("#mode").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; mode = b.dataset.m; setSeg("#mode","m",mode); });
+$("#budget").addEventListener("click", e => { const b = e.target.closest("button"); if (!b || running) return; budget = +b.dataset.n; setSeg("#budget","n",budget); if (!agent || !agent.ep) drawTrainingCharts(); });
+$("#size").addEventListener("change", e => {
+  const N = +e.target.value; W.N = N; W.start = [0,0]; W.goal = [N-1,N-1];
+  W.shelves = N === 5 ? new Set(["1,1","2,3","3,1"]) : new Set([...Array(N-2)].flatMap((_,i) => i%2===0 ? [key(i+1, 1 + (i%3)), key(i+1, N-2-(i%2))] : [key(i+1, Math.floor(N/2))]).filter(k => k!==key(0,0) && k!==key(N-1,N-1)));
+  agent = null; placeRobot(W.start); renderGrid(); updateStats(); drawTrainingCharts();
+});
+const outs = [["alpha","oAlpha",v=>(+v).toFixed(2)],["gamma","oGamma",v=>(+v).toFixed(2)],["slip","oSlip",v=>Math.round(v*100)+"%"],["speed","oSpeed",v=>["slowest","slow","normal","fast","fastest"][v-1]]];
+for (const [i,o,f] of outs){ const el = $("#"+i), out = $("#"+o); const u = () => out.textContent = f(el.value); el.addEventListener("input", u); u(); }
+$("#train").addEventListener("click", train);
+$("#run").addEventListener("click", drive);
+$("#reset").addEventListener("click", () => { if (running) return; agent = null; placeRobot(W.start); renderGrid(); updateStats(); drawTrainingCharts(); $("#status").textContent = "Learning cleared."; });
+$("#compare").addEventListener("click", compare);
+$("#showArrows").addEventListener("change", () => renderGrid());
+$("#showValues").addEventListener("change", () => renderGrid());
+
+const ro = new ResizeObserver(() => document.querySelectorAll("canvas").forEach(c => c._draw && c._draw()));
+document.querySelectorAll(".chart").forEach(c => ro.observe(c));
+new MutationObserver(() => document.querySelectorAll("canvas").forEach(c => c._draw && c._draw())).observe(document.documentElement, {attributes:true, attributeFilter:["data-theme"]});
+
+renderGrid(); placeRobot(W.start); updateStats(); drawTrainingCharts();
+$("#status").textContent = "Press Train robot to start. The default floor matches the assignment: 5 × 5, dock (0, 0), pick station (4, 4), 3 shelves.";
+}
+</script>
+</body>
+</html>
